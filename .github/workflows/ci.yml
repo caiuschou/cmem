@@ -1,7 +1,9 @@
+# Builds and tests every platform. A tag v<version> also publishes a release, once everything has passed.
 name: ci
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   build:
@@ -19,6 +21,7 @@ jobs:
       matrix:
         include:
           - { name: linux-x64, os: ubuntu-22.04 }
+          - { name: linux-arm64, os: ubuntu-22.04-arm }
           - { name: macos-universal, os: macos-latest, arch: '-arch arm64 -arch x86_64' }
           - { name: windows-x64, os: windows-latest }
     name: ${{ matrix.name }}
@@ -39,11 +42,18 @@ jobs:
       # tar keeps the executable bit, which artifact zips drop
       - name: Pack
         shell: bash
-        run: tar -C build -czf cmem-${{ matrix.name }}.tar.gz cmem${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          mkdir dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -bso0 dist/cmem-${{ matrix.name }}.zip ./build/cmem.exe
+          else
+            tar -C build -czf dist/cmem-${{ matrix.name }}.tar.gz cmem
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: cmem-${{ matrix.name }}
-          path: cmem-${{ matrix.name }}.tar.gz
+          path: dist/cmem-*
+          if-no-files-found: error
 
   sanitize:
     runs-on: ubuntu-22.04
@@ -59,3 +69,26 @@ jobs:
       - name: Test
         shell: pwsh
         run: ./tests/all.ps1
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [build, sanitize]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version
+        run: grep -qxF "#define CMEM_VERSION \"${GITHUB_REF_NAME#v}\"" src/cmem.h
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        working-directory: dist
+        run: |
+          sha256sum cmem-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes cmem-* SHA256SUMS

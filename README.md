@@ -21,7 +21,9 @@ make
 make install PREFIX=~/.local
 ```
 
-也可以在 GitHub Actions 每次运行的 Artifacts 里下载编译好的版本：`linux-x64`、`macos-universal`、`windows-x64`。macOS 版没有签名，从浏览器下载后要先运行 `xattr -d com.apple.quarantine cmem`。
+也可以在 [Releases](https://github.com/caiuschou/cmem/releases) 下载编译好的版本：`windows-x64`、`linux-x64`、`linux-arm64`（glibc 2.35 及以上）、`macos-universal`。macOS 版没有签名，从浏览器下载后要先运行 `xattr -d com.apple.quarantine cmem`。
+
+发布新版本：改 `src/cmem.h` 里的 `CMEM_VERSION`，提交后推送同名标签（如 `v0.2.0`）。Actions 在所有平台测试通过后创建 Release。
 
 ## 使用
 
