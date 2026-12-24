@@ -1,6 +1,6 @@
 # cmem
 
-给 Claude Code 用的原始日志记忆，C 语言实现。它把 `~/.claude/projects` 下的会话日志原样存进 SQLite，再通过 MCP 让 Claude 自己检索。不抽取、不摘要。
+给 Claude Code 用的原始日志记忆，C 语言实现。它把 `~/.claude/projects` 下的会话日志原样存进 SQLite，再通过 MCP 让 Claude 自己检索。日志永不改写；在它之上可以选用一层派生笔记（见下文），随时能关掉或重做。
 
 支持 Windows、Linux 和 macOS。其他 Unix 系统应当也能编译，但没有测试，实时写入改为每 2 秒扫描一次。
 
@@ -51,6 +51,32 @@ claude mcp add --scope user cmem -- C:\path\to\cmem.exe --db D:\path\to\cmem.db 
 | `sessions_read` | 读原文：某条记录前后、整个会话，或单条全文 |
 | `sessions_list` | 按项目、时间列会话 |
 | `sessions_query` | 单条只读 SQL，最多 200 行、5 秒 |
+| `sessions_describe` | 一个会话的日志里有什么：事件类型、数量、id 范围、压缩点、样例。默认是当前会话，用来找回上下文压缩后丢掉的细节 |
+| `wiki_search` `wiki_list` `wiki_read` `wiki_links` | 查派生笔记（有笔记时才出现） |
+| `wiki_note` | 给下次整理留言；指出某页有误时，那一页立即不再当作事实展示 |
+
+## 派生笔记（可选）
+
+| 层 | 内容 | 代价 |
+|---|---|---|
+| L0 | 少量常用事实，写进每个新会话的开头，带事件号 | 不用查 |
+| L1 | 主题索引和笔记摘要；`sessions_search` 也会把匹配的笔记排在最前 | 一步到原文 |
+| L2 | 原始日志 | 搜索 |
+
+```sh
+cmem dream                   # 整理最近 5 个没整理过的会话
+cmem checks add 5            # 让 claude 从日志出 5 道有标准答案的题
+cmem dream --variants 3      # 写 3 个版本，各自答题，留错误率最低的
+cmem wiki                    # 看笔记和各个版本
+cmem wiki use 0              # 关掉笔记；换成版本号则退回那一版
+cmem context                 # 看新会话开头会读到什么
+```
+
+- **要花钱**：`dream` 和 `checks add` 会启动 `claude -p`，用你的 Claude 登录，结束时打印费用。cmem 不会自己启动它们。`--budget` 限制每次运行的金额，默认 3 美元；一次 `--variants 3` 是 3 次整理，加上每道题最多 4 次回答，再加 1 次评分。
+- **择优**：当前版本（没有笔记时是“只用日志”）也参加比较。新版本错误率更高，或者一样但贵 10% 以上，就不启用。
+- **必须有证据**：每页都要引用存在的事件。会进入每个会话开头的事实，至少要有一条用户或助手的原话，只有工具输出不行，以免日志里的外来文字混进来。
+- **不存凭据**：写入时会拒绝常见格式的密钥。这只是兜底，不能识别任意密码。
+- 整理用的 claude 只有 cmem 的工具，不能读写文件或执行命令。
 
 ## 设计要点
 
@@ -63,7 +89,7 @@ claude mcp add --scope user cmem -- C:\path\to\cmem.exe --db D:\path\to\cmem.db 
 
 ## 隐私
 
-数据库是未加密的明文，包含会话里出现过的一切，也包括密钥，Linux 和 macOS 上文件权限是 0600。它不会随 Claude Code 清理旧日志而删除。`forget` 只清除数据库中的内容，不会动 Claude Code 自己的日志文件。
+数据库是未加密的明文，包含会话里出现过的一切，也包括密钥，Linux 和 macOS 上文件权限是 0600。它不会随 Claude Code 清理旧日志而删除。`forget` 只清除数据库中的内容（包括引用过该会话的笔记、留言和题目），不会动 Claude Code 自己的日志文件。
 
 ## 测试
 
@@ -72,5 +98,7 @@ claude mcp add --scope user cmem -- C:\path\to\cmem.exe --db D:\path\to\cmem.db 
 ```sh
 pwsh tests/all.ps1
 ```
+
+派生笔记的测试用 `tests/fake-claude.ps1` 代替 claude，不花钱。
 
 依赖：SQLite 3.55.0（公有领域）、yyjson 0.13.0（MIT），源码在 `vendor/`。

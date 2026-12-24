@@ -391,8 +391,8 @@ static const char DREAM_PROMPT[] =
 
 static const char *const STYLES[] = {
     "",
-    "\nThis time put most effort into finding things: rewrite summaries so that a vague question, by purpose or symptom and without exact names, "
-    "still leads to the right page and event.\n",
+    ("\nThis time put most effort into finding things: rewrite summaries so that a vague question, by purpose or symptom and without exact names, "
+    "still leads to the right page and event.\n"),
     "\nThis time put most effort into cutting: merge pages that overlap, delete what is stale or never needed, and keep pages short.\n" };
 
 static void show_result(const Entry *e, int stores, int best) {
