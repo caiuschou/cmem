@@ -16,10 +16,10 @@ if not exist build\yyjson.obj (
   cl %OPT% /w vendor\yyjson\yyjson.c || exit /b 1
 )
 cl %OPT% /W4 /WX %INC% src\*.c || exit /b 1
-rem A running "cmem serve" locks its exe, but Windows allows renaming it.
+rem A running "cmem serve" locks its exe, but Windows allows renaming it. Old ones still in use stay until a later build.
 if exist build\cmem.exe (
-  del /q build\cmem.old.exe 2>nul
-  ren build\cmem.exe cmem.old.exe || exit /b 1
+  del /q build\cmem.old*.exe 2>nul
+  ren build\cmem.exe cmem.old%RANDOM%.exe || exit /b 1
 )
 link /nologo /OUT:build\cmem.exe build\main.obj build\util.obj build\tokenizer.obj build\db.obj build\ingest.obj build\query.obj build\watch.obj build\mcp.obj build\wiki.obj build\dream.obj build\plat_win.obj build\plat_posix.obj build\sqlite3.obj build\yyjson.obj || exit /b 1
 echo Built build\cmem.exe
