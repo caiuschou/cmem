@@ -46,5 +46,5 @@ elseif ($prompt -match 'strict examiner') {
 if ($cfg) { $p.StandardInput.Close(); $p.WaitForExit() }
 'a warning line that comes first'
 @{ x = 1 } | Out-Null
-'{"type":"result","subtype":"' + ($fail ? 'error_max_budget_usd' : 'success') + '","is_error":' + ($fail ? 'true' : 'false') +
-    ',"num_turns":3,"total_cost_usd":0.01,"result":' + (ConvertTo-Json "$out") + '}'
+'{"duration_ms":1,"subtype":"' + ($fail ? 'error_max_budget_usd' : 'success') + '","is_error":' + ($fail ? 'true' : 'false') +
+    ',"num_turns":3,"total_cost_usd":0.01,"result":' + (ConvertTo-Json "$out") + ',"type":"result"}'

@@ -104,7 +104,7 @@ static int cmd_views(const char *cmd, const char *db_path, const char *root, con
         printf(!ok ? "There is no such store.\n" : to ? "Store %lld is active.\n" : "The notes are off.\n", (long long)to);
     } else if (*arg) ok = wiki_read(db, store, arg, false, &out);
     else {
-        print_rows(db, "SELECT 'store '||id||'  '||state||'  '||created||'  '||note||coalesce(printf('  error %.3f cost $%.2f',error,usd),'') "
+        print_rows(db, "SELECT 'store '||id||'  '||state||'  '||created||'  '||note||iif(error IS NULL,'',printf('  error %.3f cost $%.2f',error,usd)) "
                        "FROM w_stores WHERE state<>'rejected' ORDER BY id", "No notes yet: \"cmem dream\" writes them.");
         puts("");
         print_rows(db, "SELECT CASE WHEN topic THEN 'topic ' WHEN hot THEN 'hot   ' ELSE '      ' END||slug||'  '||title||char(10)||'        '||summary "

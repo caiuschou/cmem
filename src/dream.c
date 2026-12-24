@@ -125,8 +125,14 @@ static void read_all(const char *path, Buf *b) {
 static void job_end(Run *r, Job *j, int code) {
     Buf b = { 0 };
     read_all(j->out, &b);
-    char *at = b.n ? strstr(b.p, "{\"type\":\"result\"") : NULL; /* warnings can come first */
-    yyjson_doc *d = at ? yyjson_read_opts(at, b.n - (size_t)(at - b.p), YYJSON_READ_STOP_WHEN_DONE, NULL, NULL) : NULL;
+    yyjson_doc *d = NULL;
+    /* the result is a line of its own; warnings can come first */
+    for (char *at = b.n ? b.p : NULL; at && !d; at = strchr(at, '\n'), at = at ? at + 1 : NULL) {
+        if (*at != '{') continue;
+        d = yyjson_read_opts(at, b.n - (size_t)(at - b.p), YYJSON_READ_STOP_WHEN_DONE, NULL, NULL);
+        const char *type = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(d), "type"));
+        if (!type || strcmp(type, "result")) { yyjson_doc_free(d); d = NULL; }
+    }
     yyjson_val *o = yyjson_doc_get_root(d);
     const char *text = yyjson_get_str(yyjson_obj_get(o, "result")), *sub = yyjson_get_str(yyjson_obj_get(o, "subtype"));
     j->usd = yyjson_get_num(yyjson_obj_get(o, "total_cost_usd"));
@@ -411,6 +417,12 @@ int dream_run(const char *db_path, const char *root, const DreamOpts *o) {
     if (loop && db_int(db, "SELECT count(*) FROM w_checks") < 1) {
         fputs("Comparing variants needs questions with known answers: run \"cmem checks add\" first.\n", stderr);
         return 1;
+    }
+    /* left by a run that was cut off, or whose replay could not be scored */
+    int64_t stale;
+    while ((stale = db_get(db, "SELECT id FROM w_stores WHERE state='draft' AND created<strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')", "")) > 0) {
+        wiki_reject(db, stale);
+        if (db_get(db, "SELECT 1 FROM w_stores WHERE id=?1 AND state='draft'", "i", stale) == 1) break; /* busy */
     }
     int64_t parent = wiki_active(db), last_note = db_int(db, "SELECT coalesce(max(id),0) FROM w_notes WHERE NOT done");
     Seen *seen = xmalloc((size_t)(o->sessions + 1) * sizeof *seen);
