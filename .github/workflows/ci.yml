@@ -1,0 +1,56 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-22.04 }
+          - { name: macos-universal, os: macos-latest, arch: '-arch arm64 -arch x86_64' }
+          - { name: windows-x64, os: windows-latest }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (Unix)
+        if: runner.os != 'Windows'
+        run: make -j4 WARN='-Wall -Wextra -Werror' ARCH='${{ matrix.arch }}'
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call .\build.bat
+      - name: Test
+        shell: pwsh
+        run: ./tests/all.ps1
+      # tar keeps the executable bit, which artifact zips drop
+      - name: Pack
+        shell: bash
+        run: tar -C build -czf cmem-${{ matrix.name }}.tar.gz cmem${{ runner.os == 'Windows' && '.exe' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cmem-${{ matrix.name }}
+          path: cmem-${{ matrix.name }}.tar.gz
+
+  sanitize:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -j4 CFLAGS='-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer'
+      - name: Test
+        shell: pwsh
+        run: ./tests/all.ps1
