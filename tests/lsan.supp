@@ -1,0 +1,4 @@
+# Allocated once and kept until the process exits.
+leak:env_get
+leak:path_full
+leak:watch_start

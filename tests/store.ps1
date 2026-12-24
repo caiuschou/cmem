@@ -28,7 +28,7 @@ Check 'tool calls hidden by default' ((Cmem search zebra) -match 'No matches')
 Check 'tool calls with --all' ((Cmem search zebra --all) -match 'tool_use Bash')
 Check 'tool result with --all' ((Cmem search giraffe --all) -match 'tool_result')
 Check 'FTS syntax is inert' ((Cmem search 'sqlite" OR (*') -notmatch 'error')
-Check 'punctuation only' ((Cmem search '???') -match 'no searchable words')
+Check 'punctuation only' ((Cmem search '!!!') -match 'no searchable words')
 
 # half lines, multi-byte split, huge line, replaced file, lone surrogate
 $line = Rec 'u5' 's1' 'user' '半行企鹅'

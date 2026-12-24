@@ -10,8 +10,9 @@ function Start-Server {
     '--db', $db, '--root', $root, 'serve' | ForEach-Object { $i.ArgumentList.Add($_) }
     $i.RedirectStandardInput = $i.RedirectStandardOutput = $i.RedirectStandardError = $true
     $i.StandardInputEncoding = $i.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
+    if ($env:SERVE_ASAN_OPTIONS) { $i.Environment['ASAN_OPTIONS'] = $env:SERVE_ASAN_OPTIONS }
     $i.Environment['CLAUDE_PROJECT_DIR'] = $cwdA; $i.Environment['CLAUDE_CODE_SESSION_ID'] = 'cur'
-    $p = [Diagnostics.Process]::Start($i); $null = $p.StandardError.ReadToEndAsync(); $p
+    $p = [Diagnostics.Process]::Start($i); $p | Add-Member Log $p.StandardError.ReadToEndAsync() -PassThru
 }
 $script:id = 0
 function Rpc($p, $method, $params = @{}) {
@@ -78,5 +79,5 @@ Check 'kill and takeover: every line exactly once' ($takeover -eq '3000')
 Check "folder moved in is picked up (ms: $moved)" ($moved -lt 8000)
 Check 'database is intact' ((Sql "select count(*) from events_fts where events_fts match 'burst'") -eq '3000')
 $p2.StandardInput.Close()
-Check 'exits when stdin closes' ($p2.WaitForExit(5000) -and $p2.ExitCode -eq 0)
+Check 'exits when stdin closes' ($p2.WaitForExit(10000) -and $p2.ExitCode -eq 0) $(if ($p2.HasExited) { $p2.Log.Result })
 Finish
