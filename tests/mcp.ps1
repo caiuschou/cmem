@@ -5,30 +5,13 @@ Add-Text $f (Rec 'u1' 's1' 'user' '历史会话 pelican')
 Add-Text "$dirB/s2.jsonl" (Rec 'v1' 's2' 'user' 'other pelican' $cwdB)
 Add-Text "$dirA/cur.jsonl" (Rec 'c1' 'cur' 'user' 'current pelican')
 
-function Start-Server {
-    $i = [Diagnostics.ProcessStartInfo]::new($exe)
-    '--db', $db, '--root', $root, 'serve' | ForEach-Object { $i.ArgumentList.Add($_) }
-    $i.RedirectStandardInput = $i.RedirectStandardOutput = $i.RedirectStandardError = $true
-    $i.StandardInputEncoding = $i.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
-    if ($env:SERVE_ASAN_OPTIONS) { $i.Environment['ASAN_OPTIONS'] = $env:SERVE_ASAN_OPTIONS }
-    $i.Environment['CLAUDE_PROJECT_DIR'] = $cwdA; $i.Environment['CLAUDE_CODE_SESSION_ID'] = 'cur'
-    $p = [Diagnostics.Process]::Start($i); $p | Add-Member Log $p.StandardError.ReadToEndAsync() -PassThru
-}
-$script:id = 0
-function Rpc($p, $method, $params = @{}) {
-    $script:id++
-    $p.StandardInput.Write((@{ jsonrpc = '2.0'; id = $script:id; method = $method; params = $params } | ConvertTo-Json -Depth 9 -Compress) + "`n")
-    $p.StandardInput.Flush()
-    $t = $p.StandardOutput.ReadLineAsync(); if (-not $t.Wait(10000)) { throw "no reply to $method" }
-    $t.Result | ConvertFrom-Json -Depth 30
-}
-function Tool($p, $name, $a) { (Rpc $p 'tools/call' @{ name = $name; arguments = $a }).result }
-
 $p = Start-Server
 $r = Rpc $p 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{} }
 Check 'initialize' ($r.result.protocolVersion -eq '2025-06-18' -and $r.result.serverInfo.name -eq 'cmem' -and $r.id -eq 1)
 $p.StandardInput.Write("{`"jsonrpc`":`"2.0`",`"method`":`"notifications/initialized`"}`n")
-Check 'four tools' ((Rpc $p 'tools/list').result.tools.Count -eq 4)
+$names = (Rpc $p 'tools/list').result.tools.name -join ' '
+Check 'only the log tools while there are no notes' ($names -eq 'sessions_search sessions_read sessions_list sessions_query sessions_describe') $names
+Check 'instructions without notes' ($r.result.instructions -match 'sessions_describe' -and $r.result.instructions -notmatch 'Facts:|Topics')
 Check 'unknown method' ((Rpc $p 'nope').error.code -eq -32601)
 Check 'unknown tool' ((Rpc $p 'tools/call' @{ name = 'x' }).error.code -eq -32602)
 
@@ -42,6 +25,9 @@ Check 'read around' ((Tool $p 'sessions_read' @{ around = $eid }).content[0].tex
 Check 'read event' ((Tool $p 'sessions_read' @{ event_id = $eid }).content[0].text -match '历史会话')
 Check 'list' ((Tool $p 'sessions_list' @{}).content[0].text -match 's1' )
 Check 'query' ((Tool $p 'sessions_query' @{ sql = 'select count(*) n from events' }).content[0].text -match '3')
+$t = (Tool $p 'sessions_describe' @{}).content[0].text
+Check 'describe defaults to the current session' ($t -match 'session=cur' -and $t -match 'main user/text' -and $t -match 'current pelican' -and $t -match 'compactions[^\n]*none') $t
+Check 'describe of an unknown session' ((Tool $p 'sessions_describe' @{ session_id = 'nope' }).isError)
 $r = Tool $p 'sessions_query' @{ sql = 'drop table events' }
 Check 'write is refused' ($r.isError -and $r.content[0].text -match 'not authorized')
 

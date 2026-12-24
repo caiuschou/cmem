@@ -79,6 +79,110 @@ void stdio_binary(void) {
 
 int stdin_read(char *p, int n) { return _read(_fileno(stdin), p, (unsigned)n); }
 
+void env_unset(const char *name) {
+    wchar_t *n = to_wide(name);
+    _wputenv_s(n, L"");
+    free(n);
+}
+
+char *self_path(void) {
+    wchar_t w[32768];
+    DWORD n = GetModuleFileNameW(NULL, w, 32768);
+    return n && n < 32768 ? to_utf8(w) : NULL;
+}
+
+unsigned long self_pid(void) { return GetCurrentProcessId(); }
+
+/* ---- child processes ------------------------------------------------- */
+struct Proc { HANDLE process, job; };
+
+char *find_program(const char *name) {
+    static const wchar_t *const ext[] = { L".exe", L".cmd", L".bat" };
+    wchar_t *n = to_wide(name), found[32768];
+    char *r = NULL;
+    for (int i = 0; i < 3 && !r; i++) {
+        DWORD k = SearchPathW(NULL, n, ext[i], 32768, found, NULL);
+        if (k && k < 32768) r = to_utf8(found);
+    }
+    free(n);
+    return r;
+}
+
+/* Quotes one argument the way the C runtime takes it apart. */
+static void add_arg(Buf *b, const char *a) {
+    size_t slashes = 0;
+    if (b->n) buf_puts(b, " ");
+    buf_puts(b, "\"");
+    for (; *a; a++) {
+        if (*a == '\\') slashes++;
+        else {
+            if (*a == '"') for (slashes++; slashes; slashes--) buf_puts(b, "\\");
+            slashes = 0;
+        }
+        buf_add(b, a, 1);
+    }
+    for (; slashes; slashes--) buf_puts(b, "\\");
+    buf_puts(b, "\"");
+}
+
+Proc *proc_start(const char *const *argv, const char *in, const char *out, const char *cwd) {
+    Buf cmd = { 0 };
+    size_t len = strlen(argv[0]);
+    bool batch = len > 4 && (!sqlite3_stricmp(argv[0] + len - 4, ".cmd") || !sqlite3_stricmp(argv[0] + len - 4, ".bat"));
+    for (int i = 0; argv[i]; i++) add_arg(&cmd, argv[i]);
+    if (batch) { /* cmd.exe drops the outer pair of quotes and keeps the rest */
+        Buf c = { 0 };
+        buf_printf(&c, "cmd.exe /d /s /c \"%s\"", cmd.p);
+        buf_free(&cmd);
+        cmd = c;
+    }
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    wchar_t *wc = to_wide(cmd.p), *wi = to_wide(in), *wo = to_wide(out), *wd = to_wide(cwd);
+    STARTUPINFOW si = { .cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES };
+    si.hStdInput = CreateFileW(wi, GENERIC_READ, FILE_SHARE_READ, &sa, OPEN_EXISTING, 0, NULL);
+    si.hStdOutput = si.hStdError = CreateFileW(wo, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    PROCESS_INFORMATION pi = { 0 };
+    Proc *p = NULL;
+    if (si.hStdInput != INVALID_HANDLE_VALUE && si.hStdOutput != INVALID_HANDLE_VALUE &&
+        CreateProcessW(NULL, wc, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, NULL, wd, &si, &pi)) {
+        p = xmalloc(sizeof *p);
+        p->process = pi.hProcess;
+        p->job = CreateJobObjectW(NULL, NULL); /* also ends the children when cmem itself is stopped */
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = { 0 };
+        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(p->job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+        AssignProcessToJobObject(p->job, pi.hProcess);
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread);
+    }
+    if (si.hStdInput != INVALID_HANDLE_VALUE) CloseHandle(si.hStdInput);
+    if (si.hStdOutput != INVALID_HANDLE_VALUE) CloseHandle(si.hStdOutput);
+    free(wc); free(wi); free(wo); free(wd);
+    buf_free(&cmd);
+    return p;
+}
+
+static void proc_free(Proc *p) {
+    CloseHandle(p->job);
+    CloseHandle(p->process);
+    free(p);
+}
+
+bool proc_wait(Proc *p, unsigned ms, int *code) {
+    DWORD c = 1;
+    if (WaitForSingleObject(p->process, ms) != WAIT_OBJECT_0) return false;
+    GetExitCodeProcess(p->process, &c);
+    *code = (int)c;
+    proc_free(p);
+    return true;
+}
+
+void proc_kill(Proc *p) {
+    TerminateJobObject(p->job, 1);
+    WaitForSingleObject(p->process, 5000);
+    proc_free(p);
+}
+
 /* ---- files ----------------------------------------------------------- */
 File *file_open(const char *path, bool *gone) {
     wchar_t *w = to_wide(path);
@@ -110,6 +214,32 @@ bool file_read_at(File *f, int64_t off, char *p, size_t n, size_t *got) {
 }
 
 void file_close(File *f) { CloseHandle((HANDLE)f); }
+
+bool file_put(const char *path, const char *p, size_t n) {
+    wchar_t *w = to_wide(path);
+    HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD done = 0;
+    bool ok = n < MAXDWORD && WriteFile(h, p, (DWORD)n, &done, NULL) && done == n;
+    CloseHandle(h);
+    return ok;
+}
+
+static bool remove_file(void *ctx, const char *path, bool is_dir, int64_t size) {
+    (void)ctx; (void)size;
+    wchar_t *w = to_wide(path);
+    if (!is_dir) DeleteFileW(w);
+    free(w);
+    return true;
+}
+
+void dir_remove(const char *dir) {
+    dir_each(dir, remove_file, NULL);
+    wchar_t *w = to_wide(dir);
+    RemoveDirectoryW(w);
+    free(w);
+}
 
 void dir_each(const char *dir, DirFn fn, void *ctx) {
     Buf b = { 0 };

@@ -73,6 +73,7 @@ sqlite3 *db_open_rw(const char *path) {
             db_exec(db, ok ? "COMMIT" : "ROLLBACK");
         }
     }
+    if (ok) ok = wiki_init(db);
     if (!ok) { logmsg("cannot initialise %s", path); sqlite3_close(db); return NULL; }
     return db;
 }
@@ -96,7 +97,8 @@ static int run1(sqlite3 *db, const char *sql, const char *arg) {
 int db_forget(sqlite3 *db, const char *sid) {
     if (db_exec(db, "BEGIN IMMEDIATE") != SQLITE_OK) return -1;
     int removed = 0;
-    bool ok = db_exec(db, "INSERT INTO events_fts(events_fts,rank) VALUES('secure-delete',1);"
+    bool ok = wiki_forget(db, sid) &&
+              db_exec(db, "INSERT INTO events_fts(events_fts,rank) VALUES('secure-delete',1);"
                           "DROP TRIGGER events_no_delete;") == SQLITE_OK &&
               run1(db, "INSERT INTO events_fts(events_fts,rowid,body) "
                        "SELECT 'delete',id,body FROM events WHERE session_id=?1", sid) == SQLITE_OK &&

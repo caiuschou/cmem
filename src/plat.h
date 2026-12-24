@@ -27,6 +27,17 @@ bool  path_same(const char *a, const char *b);
 void  make_parents(const char *path);
 void  stdio_binary(void);
 int   stdin_read(char *p, int n);    /* <= 0 at the end */
+void  env_unset(const char *name);
+char *self_path(void);               /* this executable; NULL if unknown */
+unsigned long self_pid(void);
+
+/* ---- child processes ------------------------------------------------- */
+typedef struct Proc Proc;
+char *find_program(const char *name); /* full path from PATH, or NULL */
+/* Runs argv[0] (a full path) with stdin from one file and stdout and stderr to another. NULL on failure. */
+Proc *proc_start(const char *const *argv, const char *in, const char *out, const char *cwd);
+bool  proc_wait(Proc *p, unsigned ms, int *code); /* false = still running; true frees p */
+void  proc_kill(Proc *p);                         /* frees p */
 
 /* ---- files ----------------------------------------------------------- */
 typedef struct File File;
@@ -34,6 +45,8 @@ File   *file_open(const char *path, bool *gone); /* gone: it does not exist (any
 int64_t file_size(File *f);                      /* -1 on failure */
 bool    file_read_at(File *f, int64_t off, char *p, size_t n, size_t *got); /* short only at the end of the file */
 void    file_close(File *f);
+bool    file_put(const char *path, const char *p, size_t n); /* creates or replaces */
+void    dir_remove(const char *dir);                         /* a flat directory and the files in it */
 
 /* size is -1 when the directory entry can lag behind a file being written. Links to directories are
  * not reported. Return false to stop. */

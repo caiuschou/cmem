@@ -69,7 +69,7 @@ static void add_term(Buf *m, const char *s, size_t n, bool prefix, bool any) {
 
 /* Turns free text into an FTS5 expression. Words and CJK runs are separate terms.
  * any=false: all terms, CJK runs as phrases. any=true: any word or any CJK bigram. */
-static void build_match(const char *q, bool any, Buf *m) {
+void build_match(const char *q, bool any, Buf *m) {
     const unsigned char *s = (const unsigned char *)q;
     size_t n = strlen(q), i = 0;
     while (i < n) {
@@ -256,8 +256,44 @@ done:
     return ok;
 }
 
+/* What a session's log holds and what records look like; mainly for the current session after a compaction. */
+bool q_describe(sqlite3 *db, const char *session, Buf *out) {
+    if (!session) { buf_puts(out, "The current session is not known. Give session_id."); return false; }
+    sqlite3_stmt *st = db_prep(db, "SELECT agent='',role,kind,coalesce(tool,''),count(*),min(id),max(id),min(ts),max(ts),sum(length(body)) "
+                                   "FROM events WHERE session_id=?1 GROUP BY 1,2,3,4 ORDER BY 1 DESC,5 DESC", "s", session);
+    if (!st) return fail(db, out);
+    int n = 0;
+    buf_printf(out, "session=%s\nwho  role/kind tool: events, ids, time, bytes\n", session);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        buf_printf(out, "%s %s/%s %s: %s, #%s..#%s, %.16s..%.16s, %s\n", sqlite3_column_int(st, 0) ? "main" : "subagent", col(st, 1),
+                   col(st, 2), col(st, 3), col(st, 4), col(st, 5), col(st, 6), col(st, 7), col(st, 8), col(st, 9));
+        n++;
+    }
+    sqlite3_finalize(st);
+    if (!n) { buf_puts(out, "No events. Check session_id."); return false; }
+    st = db_prep(db, "SELECT id,substr(ts,1,16) FROM events WHERE session_id=?1 AND agent='' AND kind='summary' ORDER BY id", "s", session);
+    buf_puts(out, "\ncompactions (events before each are no longer in the context word for word):");
+    for (n = 0; st && sqlite3_step(st) == SQLITE_ROW; n++) buf_printf(out, " #%s %s", col(st, 0), col(st, 1));
+    buf_puts(out, n ? "\n" : " none\n");
+    sqlite3_finalize(st);
+    buf_puts(out, "\nfirst record of each kind in the main conversation:\n");
+    st = db_prep(db, "SELECT e.id,e.role,e.kind,e.tool,substr(e.body,1,200) FROM events e JOIN "
+                     "(SELECT min(id) i FROM events WHERE session_id=?1 AND agent='' AND body<>'' GROUP BY kind) m ON e.id=m.i ORDER BY e.id", "s", session);
+    while (st && sqlite3_step(st) == SQLITE_ROW) {
+        buf_printf(out, "#%s %s/%s %s  ", col(st, 0), col(st, 1), col(st, 2), col(st, 3));
+        add_flat(out, col(st, 4), strlen(col(st, 4)));
+        buf_puts(out, "\n");
+    }
+    sqlite3_finalize(st);
+    buf_puts(out, "\nSearch it: sessions_search with session_id. Read it: sessions_read with session_id and from_id. "
+                  "Count or filter it: sessions_query on events(id, session_id, agent, uuid, ts, role, kind, tool, body, raw).");
+    return true;
+}
+
 static int authorize(void *u, int op, const char *a, const char *b, const char *c, const char *d) {
     (void)u; (void)c; (void)d;
+    /* Derived tables have their own tools, and the answers to the checks must not be readable during a replay. */
+    if (op == SQLITE_READ && a && !sqlite3_strnicmp(a, "w_", 2)) return SQLITE_DENY;
     switch (op) {
     case SQLITE_SELECT: case SQLITE_READ: case SQLITE_RECURSIVE: return SQLITE_OK;
     case SQLITE_FUNCTION: return b && !sqlite3_stricmp(b, "load_extension") ? SQLITE_DENY : SQLITE_OK;

@@ -8,7 +8,9 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/file.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #if defined(__linux__)
@@ -16,11 +18,16 @@
 #elif defined(__APPLE__)
 #include <CoreServices/CoreServices.h>
 #include <dispatch/dispatch.h>
+#include <mach-o/dyld.h>
 #endif
 
 #define LOCK_POLL_MS 500
 
+static const char *arg0; /* only some systems need it */
+
 int main(int argc, char **argv) {
+    arg0 = argv[0];
+    (void)arg0;
     umask(077); /* the database holds everything ever said, keys included */
     return cmem_main(argc, argv);
 }
@@ -91,6 +98,81 @@ int stdin_read(char *p, int n) {
     return (int)r;
 }
 
+void env_unset(const char *name) { unsetenv(name); }
+
+char *self_path(void) {
+#if defined(__linux__)
+    return path_full("/proc/self/exe");
+#elif defined(__APPLE__)
+    char buf[PATH_MAX];
+    uint32_t n = sizeof buf;
+    return _NSGetExecutablePath(buf, &n) ? NULL : path_full(buf);
+#else
+    return strchr(arg0, '/') ? path_full(arg0) : find_program(arg0);
+#endif
+}
+
+unsigned long self_pid(void) { return (unsigned long)getpid(); }
+
+/* ---- child processes ------------------------------------------------- */
+struct Proc { pid_t pid; };
+
+char *find_program(const char *name) {
+    if (strchr(name, '/')) return access(name, X_OK) ? NULL : path_full(name);
+    const char *path = getenv("PATH");
+    char *r = NULL;
+    while (path && *path && !r) {
+        size_t n = strcspn(path, ":");
+        Buf b = { 0 };
+        buf_add(&b, path, n);
+        buf_printf(&b, "%s%s", n ? "/" : "./", name);
+        if (!access(b.p, X_OK)) r = path_full(b.p);
+        buf_free(&b);
+        path += n + (path[n] == ':');
+    }
+    return r;
+}
+
+Proc *proc_start(const char *const *argv, const char *in, const char *out, const char *cwd) {
+    int i = open(in, O_RDONLY | O_CLOEXEC), o = open(out, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    pid_t pid = i < 0 || o < 0 ? -1 : fork();
+    if (pid == 0) {
+        if (dup2(i, 0) < 0 || dup2(o, 1) < 0 || dup2(o, 2) < 0 || chdir(cwd)) _exit(126);
+        execv(argv[0], (char *const *)(uintptr_t)argv);
+        _exit(127);
+    }
+    if (i >= 0) close(i);
+    if (o >= 0) close(o);
+    if (pid < 0) return NULL;
+    Proc *p = xmalloc(sizeof *p);
+    p->pid = pid;
+    return p;
+}
+
+bool proc_wait(Proc *p, unsigned ms, int *code) {
+    uint64_t end = now_ms() + ms;
+    for (;;) {
+        int st = 0;
+        pid_t r = waitpid(p->pid, &st, WNOHANG);
+        if (r == p->pid || (r < 0 && errno != EINTR)) {
+            *code = r > 0 && WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+            free(p);
+            return true;
+        }
+        if (now_ms() >= end) return false;
+        usleep(20000);
+    }
+}
+
+void proc_kill(Proc *p) {
+    int code;
+    kill(p->pid, SIGTERM); /* claude ends its MCP servers; they also stop when their stdin closes */
+    if (proc_wait(p, 5000, &code)) return;
+    kill(p->pid, SIGKILL);
+    waitpid(p->pid, NULL, 0);
+    free(p);
+}
+
 /* ---- files ----------------------------------------------------------- */
 struct File { int fd; };
 
@@ -126,6 +208,30 @@ bool file_read_at(File *f, int64_t off, char *p, size_t n, size_t *got) {
 void file_close(File *f) {
     close(f->fd);
     free(f);
+}
+
+bool file_put(const char *path, const char *p, size_t n) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return false;
+    while (n) {
+        ssize_t k = write(fd, p, n);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) break;
+        p += k;
+        n -= (size_t)k;
+    }
+    return close(fd) == 0 && !n;
+}
+
+static bool remove_file(void *ctx, const char *path, bool is_dir, int64_t size) {
+    (void)ctx; (void)size;
+    if (!is_dir) unlink(path);
+    return true;
+}
+
+void dir_remove(const char *dir) {
+    dir_each(dir, remove_file, NULL);
+    rmdir(dir);
 }
 
 void dir_each(const char *dir, DirFn fn, void *ctx) {

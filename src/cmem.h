@@ -15,7 +15,7 @@
 #include "yyjson.h"
 #include "plat.h"
 
-#define CMEM_VERSION "0.1.0"
+#define CMEM_VERSION "0.2.0"
 
 /* ---- util.c ---------------------------------------------------------- */
 typedef struct { char *p; size_t n, cap; } Buf;
@@ -77,7 +77,48 @@ bool q_read(sqlite3 *db, const char *session, const char *agent, int64_t around,
             int limit, int max_chars, const char *kinds, Buf *out);
 bool q_event(sqlite3 *db, int64_t id, int64_t offset, Buf *out);
 bool q_sql(sqlite3 *db, const char *sql, Buf *out);
+bool q_describe(sqlite3 *db, const char *session, Buf *out);
 void q_stats(sqlite3 *db, Buf *out);
+void build_match(const char *q, bool any, Buf *m); /* free text to an FTS5 expression; empty if it has no words */
+
+/* ---- wiki.c: views derived from the log --------------------------------- */
+typedef enum {
+    ROLE_TASK,   /* a normal session */
+    ROLE_REPLAY, /* answers a check: reads only */
+    ROLE_DREAM,  /* writes a draft store */
+    ROLE_EXAM    /* writes checks, and does not see the wiki */
+} Role;
+
+/* Statement helpers. fmt has one letter per parameter: i = int64_t, s = const char * (may be NULL). */
+sqlite3_stmt *db_prep(sqlite3 *db, const char *sql, const char *fmt, ...);
+bool          db_run(sqlite3 *db, const char *sql, const char *fmt, ...);
+int64_t       db_get(sqlite3 *db, const char *sql, const char *fmt, ...); /* -1 when there is no row */
+const char   *db_col(sqlite3_stmt *st, int i);                            /* never NULL */
+
+char   *path_key(const char *dir); /* as Claude Code names project folders, in lower case */
+bool    wiki_init(sqlite3 *db);
+int64_t wiki_active(sqlite3 *db);  /* 0 = none */
+int64_t wiki_fork(sqlite3 *db, int64_t parent, const char *note);
+bool    wiki_promote(sqlite3 *db, int64_t store, int64_t expect);
+void    wiki_reject(sqlite3 *db, int64_t store);
+bool    wiki_forget(sqlite3 *db, const char *session);
+int     wiki_find(sqlite3 *db, int64_t store, const char *project, const char *query, int limit, Buf *out);
+bool    wiki_read(sqlite3 *db, int64_t store, const char *page, bool count, Buf *out);
+void    wiki_context(sqlite3 *db, int64_t store, const char *project, size_t used, Buf *out);
+void    wiki_tools(sqlite3 *db, int64_t store, Role role, Buf *out); /* each definition starts with a comma */
+bool    wiki_call(sqlite3 *db, int64_t store, Role role, const char *project, const char *session, const char *name,
+                  yyjson_val *args, bool *ok, Buf *out);
+
+/* ---- dream.c ----------------------------------------------------------- */
+typedef struct {
+    const char *model, *project; /* project: key; NULL = all */
+    int    sessions, variants, checks;
+    double budget;               /* dollars, per claude run */
+    bool   replay;
+} DreamOpts;
+int dream_run(const char *db_path, const char *root, const DreamOpts *o);
+int checks_add(const char *db_path, const char *root, int count, const DreamOpts *o);
+int checks_import(const char *db_path, const char *file);
 
 /* ---- watch.c --------------------------------------------------------- */
 typedef struct Watcher Watcher;
@@ -85,6 +126,8 @@ Watcher *watch_start(const char *db_path, const char *root);
 void     watch_stop(Watcher *w);
 
 /* ---- mcp.c ----------------------------------------------------------- */
-int mcp_serve(const char *db_path, const char *root);
+/* store: a fixed one, or -1 for whichever is active. frozen: no import, so the log stays as it is. */
+int mcp_serve(const char *db_path, const char *root, Role role, int64_t store, bool frozen);
+void mcp_instructions(sqlite3 *db, int64_t store, Role role, const char *project, Buf *out);
 
 #endif

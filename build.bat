@@ -21,5 +21,5 @@ if exist build\cmem.exe (
   del /q build\cmem.old.exe 2>nul
   ren build\cmem.exe cmem.old.exe || exit /b 1
 )
-link /nologo /OUT:build\cmem.exe build\main.obj build\util.obj build\tokenizer.obj build\db.obj build\ingest.obj build\query.obj build\watch.obj build\mcp.obj build\plat_win.obj build\plat_posix.obj build\sqlite3.obj build\yyjson.obj || exit /b 1
+link /nologo /OUT:build\cmem.exe build\main.obj build\util.obj build\tokenizer.obj build\db.obj build\ingest.obj build\query.obj build\watch.obj build\mcp.obj build\wiki.obj build\dream.obj build\plat_win.obj build\plat_posix.obj build\sqlite3.obj build\yyjson.obj || exit /b 1
 echo Built build\cmem.exe
