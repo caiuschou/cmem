@@ -45,7 +45,11 @@ char *current_dir(void) {
 /* realpath(), but the last components may not exist yet. */
 char *path_full(const char *p) {
     char *real = realpath(p, NULL);
-    if (real) return real;
+    if (real) {
+        char *copy = xstrdup(real); /* so that leak reports show who asked for it */
+        free(real);
+        return copy;
+    }
     char *dir = xstrdup(*p ? p : ".");
     size_t n = strlen(dir);
     while (n > 1 && dir[n - 1] == '/') dir[--n] = 0;
